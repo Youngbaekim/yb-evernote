@@ -794,3 +794,19 @@ body.viewer .v-files + .editor + .v-msg + .html-frame, body.viewer .v-files ~ .h
 .pp-bar { width: 220px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .pp-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .pp-count { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+/* ───────── 플로팅 메모 창 (v1.0.0) ───────── */
+body.float-body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--fl-bg, #fff7b1); color: #222; --ink: #222; --soft: #6b6b55; --line: rgba(0,0,0,.12); --paper: transparent; --accent: #5a4a00; }
+.fl-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 10px; background: var(--fl-bar, #f6e27a); font-size: 12px; }
+.fl-title { flex: 1; min-width: 0; font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-status { flex: none; color: rgba(0,0,0,.45); font-size: 11px; }
+.fl-btn { flex: none; width: 26px; height: 24px; border-radius: 6px; font-size: 13px; color: #333; }
+.fl-btn:hover { background: rgba(0,0,0,.08); }
+.fl-colors { display: flex; gap: 3px; margin: 0 2px; }
+.fl-color { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); padding: 0; }
+.fl-color.on { outline: 2px solid #333; outline-offset: 1px; }
+.fl-wrap { flex: 1; min-height: 0; overflow: auto; }
+.float-body .fl-editor { max-width: none; min-height: 100%; margin: 0; padding: 10px 14px 40px; border: 0; border-radius: 0; box-shadow: none; background: transparent; zoom: 1; }
+.float-body .fl-editor .note-content { min-height: 50vh; font-size: 15px; line-height: 1.55; zoom: 1; }
+.float-body .note-created, .float-body .sheet-grip { display: none !important; }
+.note-card .pin { font-size: .9em; }

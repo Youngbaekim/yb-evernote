@@ -12,10 +12,11 @@ import QRCode from 'qrcode';
 import { newShareId, isWebUrl, hostLabel, normCode, CODE_RE, sanitizeHtml, htmlText, htmlTitle, byteSize } from './share-utils.js';
 import { createHtmlView } from './htmlnote.js';
 
-const VERSION = 'v0.9.9 · 9단계';
+const VERSION = 'v1.0.0 · 플로팅 메모';
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
+let floating = null; // 플로팅 메모 { id, win, editor, timer } — 목록 표시에도 쓰므로 맨 위에
 const state = {
   folders: [],
   notes: [],
@@ -280,6 +281,7 @@ window.addEventListener('popstate', async () => {
 const noteUrl = (note) => { const u = new URL(location.href); u.search = ''; u.hash = ''; u.searchParams.set('note', note.id); return u.href; };
 
 async function openNote(id) {
+  if (id && floating?.id === id) await closeFloating(); // 플로팅으로 떠 있던 노트는 메인 창으로 옮겨 옴
   await flushAllDrawings();
   await flushSave();
   const switched = state.noteId !== id; // 다른 노트로 바꿀 때는 맨 위부터 보이도록
@@ -659,7 +661,7 @@ function renderList() {
           (n) => `
       <li>
         <button class="note-card ${state.noteId === n.id ? 'active' : ''}" data-note="${n.id}">
-          <span class="nc-title">${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '<span class="lock">🔒</span> ' : ''}${esc(titleOf(n))}${tagsOf(n.title).map((t) => `<span class="tag-chip" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}</span>
+          <span class="nc-title">${floating?.id === n.id ? '<span class="pin" title="플로팅 메모로 떠 있음">📌</span> ' : ''}${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '<span class="lock">🔒</span> ' : ''}${esc(titleOf(n))}${tagsOf(n.title).map((t) => `<span class="tag-chip" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}</span>
           <span class="nc-preview">${previewOf(n)}</span>
           <span class="nc-meta">${n.trashedAt ? `<span class="trash-left">${daysLeft(n)}일 후 영구 삭제</span> · ` : ''}${state.settings.noteSort === 'created' ? `만든 ${fmtDate(n.createdAt || n.updatedAt)}` : fmtDate(n.updatedAt)}${n.folderId && state.filter === 'all' ? ' · ' + esc(folderPath(n.folderId).map((f) => f.name).join(' › ')) : ''}</span>
         </button>
@@ -895,6 +897,7 @@ const syncHandlers = {
     }
     renderList();
     const typing = dirty || document.activeElement === $('#note-title');
+    refreshFloatingFromRemote(remoteIds);
     if (state.noteId && remoteIds.includes(state.noteId) && !dirty) {
       reloadOpenNoteFromRemote();
       if (!typing) renderEditorHeader();
@@ -1536,6 +1539,7 @@ function noteCardMenu(id, x, y) {
   menu.innerHTML = `
     <button data-nc="rename">이름 변경</button>
     <button data-nc="copy">⧉ 노트 복제</button>
+    ${floatSupported() && !isHtml(n) ? `<button data-nc="float">📌 ${floating?.id === id ? '플로팅 메모 (열려 있음)' : '플로팅 메모'}</button>` : ''}
     <button data-nc="share" ${n.locked ? 'disabled title="잠긴 노트는 웹에 게시할 수 없습니다"' : ''}><span class="nc-globe${n.shareId ? ' on' : ''}">🌐</span> ${n.shareId ? '웹 게시 설정 (게시 중)' : '웹에 게시'}</button>
     <button data-nc="delete" class="danger">노트 삭제</button>`;
   menu.hidden = false;
@@ -1548,6 +1552,7 @@ function noteCardMenu(id, x, y) {
     menu.hidden = true;
     if (act === 'rename') return renameNote(n);
     if (act === 'copy') return duplicateNote(id);
+    if (act === 'float') return openFloating(id);
     if (state.noteId !== id) await openNote(id); // 게시·삭제는 그 노트를 연 상태에서 기존 흐름 그대로
     if (act === 'share') { if (lockedNow) return; return openShare(); }
     if (act === 'delete') return deleteNote();
@@ -2123,6 +2128,146 @@ async function handleFiles(files, where) {
     else alert(`‘${f.name || '선택한 파일'}’은(는) PDF나 HTML 파일이 아니어서 가져오지 않았습니다.`);
   }
 }
+
+/* ───────── 플로팅 메모 (v1.0.0) ─────────
+   목록에서 노트를 오른쪽 클릭 → 📌 플로팅 메모: 다른 프로그램 위에 늘 떠 있는 작은 창(크롬·엣지의 Document Picture-in-Picture)
+   - 원래 노트를 그대로 편집·저장 (휴대폰·다른 PC에도 바로 반영) · 한 번에 하나만
+   - 메인 앱 창을 닫거나 새로고침하면 함께 닫힘 */
+const FLOAT_COLORS = [
+  { key: 'yellow', label: '노랑', bg: '#fff7b1', bar: '#f6e27a' },
+  { key: 'green', label: '연두', bg: '#e3f6d3', bar: '#c4e8a8' },
+  { key: 'pink', label: '분홍', bg: '#fde0ea', bar: '#f6bcd0' },
+  { key: 'blue', label: '하늘', bg: '#dcefff', bar: '#b6dbfb' },
+  { key: 'white', label: '흰색', bg: '#ffffff', bar: '#e6e9ee' },
+];
+const floatSupported = () => 'documentPictureInPicture' in window;
+
+function copyStylesTo(doc) {
+  for (const sheet of document.styleSheets) {
+    try {
+      const css = [...sheet.cssRules].map((r) => r.cssText).join('\n');
+      const st = doc.createElement('style');
+      st.textContent = css;
+      doc.head.appendChild(st);
+    } catch {
+      if (sheet.href) { // 글꼴 등 외부 스타일
+        const l = doc.createElement('link');
+        l.rel = 'stylesheet';
+        l.href = sheet.href;
+        doc.head.appendChild(l);
+      }
+    }
+  }
+}
+
+async function saveFloating() {
+  if (!floating) return;
+  clearTimeout(floating.timer);
+  if (!floating.dirty) return;
+  if (floating.editor.view.composing) { floating.timer = setTimeout(saveFloating, 500); return; } // 한글 조합이 끝난 뒤
+  floating.dirty = false;
+  const n = state.notes.find((x) => x.id === floating.id);
+  if (!n) return;
+  keepVersion(n);
+  n.updatedBy = DEVICE_ID;
+  n.content = toStorableJSON(floating.editor.getJSON());
+  n.preview = floating.editor.getText({ blockSeparator: '\n' }).trim().slice(0, 120);
+  n.updatedAt = Date.now();
+  store.saveNote(n);
+  schedulePublish(n);
+  floating.status('저장됨');
+  renderList();
+}
+
+async function closeFloating() {
+  if (!floating) return;
+  const f = floating;
+  await saveFloating();
+  floating = null;
+  try { f.editor.destroy(); } catch { /* 무시 */ }
+  try { f.win.close(); } catch { /* 무시 */ }
+  renderList();
+}
+
+async function openFloating(id) {
+  const n = state.notes.find((x) => x.id === id);
+  if (!n || n.trashedAt) return;
+  if (!floatSupported()) return alert('플로팅 메모는 PC의 크롬·엣지에서만 쓸 수 있습니다.');
+  if (isHtml(n)) return alert('HTML 노트는 플로팅 메모로 띄울 수 없습니다.');
+  if (n.locked && !isUnlocked()) return alert('잠긴 노트입니다. 잠금을 푼 뒤 다시 시도해 주세요.');
+  if (floating?.id === id) { floating.win.focus(); return; }
+  await closeFloating(); // 한 번에 하나만
+  if (state.noteId === id) { await flushAllDrawings(); await flushSave(); await openNote(null); } // 같은 노트를 두 곳에서 동시에 고치지 않도록
+  let win;
+  try {
+    win = await window.documentPictureInPicture.requestWindow({ width: 340, height: 420 });
+  } catch (err) {
+    console.error(err);
+    return alert('플로팅 창을 열지 못했습니다. 브라우저를 최신으로 업데이트한 뒤 다시 시도해 주세요.');
+  }
+  const doc = win.document;
+  copyStylesTo(doc);
+  doc.documentElement.lang = 'ko';
+  doc.documentElement.style.colorScheme = 'light';
+  doc.title = titleOf(n);
+  const color = FLOAT_COLORS.find((c) => c.key === n.floatColor) || FLOAT_COLORS[0];
+  doc.body.className = 'float-body';
+  doc.body.innerHTML = `
+    <div class="fl-bar">
+      <span class="fl-title"></span>
+      <span class="fl-status"></span>
+      <button type="button" class="fl-btn" data-fl="task" title="체크박스">☑</button>
+      <button type="button" class="fl-btn" data-fl="bold" title="굵게 (Ctrl+B)"><b>B</b></button>
+      <span class="fl-colors">${FLOAT_COLORS.map((c) => `<button type="button" class="fl-color" data-color="${c.key}" title="${c.label}" style="background:${c.bg}"></button>`).join('')}</span>
+      <button type="button" class="fl-btn" data-fl="main" title="메인 창에서 열기">⤢</button>
+    </div>
+    <div class="fl-wrap"><div class="fl-editor editor" data-bg="blank"></div></div>`;
+  const setColor = (c) => {
+    doc.body.style.setProperty('--fl-bg', c.bg);
+    doc.body.style.setProperty('--fl-bar', c.bar);
+    doc.querySelectorAll('.fl-color').forEach((b) => b.classList.toggle('on', b.dataset.color === c.key));
+  };
+  setColor(color);
+  doc.querySelector('.fl-title').textContent = titleOf(n);
+  const statusEl = doc.querySelector('.fl-status');
+  const fe = createEditor(doc.querySelector('.fl-editor'), {
+    onUpdate: () => { if (!floating) return; floating.dirty = true; statusEl.textContent = '저장 중…'; clearTimeout(floating.timer); floating.timer = setTimeout(saveFloating, 700); },
+    getNoteId: () => id,
+    onInk: () => { if (floating) { floating.dirty = true; clearTimeout(floating.timer); floating.timer = setTimeout(saveFloating, 700); } },
+  });
+  fe.commands.setContent((await hydrateJSON(n.content)) || '', { emitUpdate: false });
+  floating = { id, win, editor: fe, timer: 0, dirty: false, status: (t) => { statusEl.textContent = t; }, setColor };
+  doc.querySelector('.fl-bar').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+  doc.querySelector('.fl-bar').addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-color]');
+    if (c) {
+      const col = FLOAT_COLORS.find((x) => x.key === c.dataset.color);
+      setColor(col);
+      const note = state.notes.find((x) => x.id === id);
+      if (note) { note.floatColor = col.key; store.updateFields('notes', id, { floatColor: col.key }); }
+      return;
+    }
+    const act = e.target.closest('[data-fl]')?.dataset.fl;
+    if (act === 'task') fe.chain().focus().toggleTaskList().run();
+    if (act === 'bold') fe.chain().focus().toggleBold().run();
+    if (act === 'main') { await closeFloating(); window.focus(); openNote(id); }
+  });
+  win.addEventListener('pagehide', () => { if (floating?.win === win) { saveFloating(); try { fe.destroy(); } catch { /* 무시 */ } floating = null; renderList(); } });
+  fe.commands.focus('end');
+  renderList();
+}
+
+/** 다른 기기에서 고친 내용을 플로팅 창에 반영 (입력 중이 아닐 때) */
+async function refreshFloatingFromRemote(remoteIds) {
+  if (!floating || !remoteIds.includes(floating.id) || floating.dirty || floating.editor.view.composing) return;
+  const n = state.notes.find((x) => x.id === floating.id);
+  if (!n) return closeFloating();
+  const { from } = floating.editor.state.selection;
+  floating.editor.commands.setContent((await hydrateJSON(n.content)) || '', { emitUpdate: false });
+  floating.editor.commands.setTextSelection(Math.min(from, floating.editor.state.doc.content.size));
+  floating.status('다른 기기에서 수정됨');
+}
+window.addEventListener('pagehide', () => { if (floating) saveFloating(); });
 
 /* ───────── 인쇄·PDF ───────── */
 async function printNote() {
