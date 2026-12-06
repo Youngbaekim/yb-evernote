@@ -839,3 +839,36 @@ body.booting .login { display: none !important; }
 .ovn-prev { width: 100%; font-size: 13px; line-height: 1.5; color: var(--soft); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 3em; word-break: keep-all; overflow-wrap: anywhere; }
 .ovn-meta { font-size: 11.5px; color: var(--soft); }
 .ov-note .star { color: #e2a400; }
+
+/* ───────── 필기 노트 (FIX, v1.1.0) ───────── */
+/* 용지: 어느 기기에서나 A4 폭·같은 여백 → 줄바꿈 동일, 확대·축소는 용지 전체를 비율대로 */
+.editor.fix { --pad-x: 13mm; width: 210mm; max-width: none; min-width: 210mm; margin: 24px auto; padding: 13mm 13mm 120px !important; zoom: calc(var(--fit, 1) * var(--z, 1)); position: relative;
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 1122px, rgba(120,130,140,.18) 1122px, rgba(120,130,140,.18) 1123px); }
+.editor.fix .note-content { zoom: 1 !important; font-size: 16px; }
+.editor.fix .note-content .img-block.bleed, .editor.fix .note-content .html-block { margin-left: -13mm !important; margin-right: -13mm !important; }
+.editor.fix .sheet-grip { display: none !important; }
+@media (max-width: 680px) { .editor.fix { margin: 10px auto; } }
+.sheet-ink { position: absolute; left: 0; pointer-events: none; z-index: 3; }
+.editor.fix.pen-mode { touch-action: none; cursor: crosshair; }
+.editor.fix.pen-mode .note-content, .editor.fix.pen-mode .note-content * { user-select: none; -webkit-user-select: none; }
+.editor.fix.pen-mode :is(.html-frame, .drawing-block, .img-block, .html-block) { pointer-events: none; }
+.sheet-bar[hidden] { display: none; }
+.sheet-bar .sb-mode { width: auto; padding: 0 10px; font-weight: 700; }
+.sheet-bar .sb-mode.on { background: var(--accent); color: #fff; }
+.sheet-bar .tool.on { background: var(--accent-soft, rgba(36,62,107,.12)); outline: 1px solid var(--accent); }
+.sheet-bar .tool.sb-mode.on { background: var(--accent); color: #fff; outline: none; }
+.sb-pen, .sb-colors, .sb-sizes { display: inline-flex; align-items: center; gap: 2px; }
+.sb-pen[hidden], .sb-colors[hidden], .sb-sizes[hidden] { display: none; }
+.sb-color { width: 20px; height: 20px; border-radius: 50%; background: var(--c); border: 2px solid transparent; margin: 0 1px; padding: 0; }
+.sb-color.on { border-color: var(--ink); }
+.sb-dot { display: inline-block; width: var(--d); height: var(--d); border-radius: 50%; background: currentColor; }
+.sheet-bar .sb-finger { width: auto; padding: 0 8px; font-size: 12px; }
+.note-card .ink-mark { color: var(--accent); font-size: .9em; }
+/* 인쇄: 필기 노트는 종이 여백 없이 화면과 같은 배치(A4 폭·13mm 여백)로 → 필기가 같은 자리에 겹침 */
+@page inksheet { size: A4 portrait; margin: 0; }
+@media print {
+  .sheet-ink { display: none !important; }
+  body:has(.editor.fix) #print-title { display: none !important; }
+  .editor.fix { page: inksheet; width: 210mm !important; min-width: 0 !important; zoom: 1 !important; padding: 13mm !important; margin: 0 !important; background-image: none !important; min-height: 0 !important; }
+  .sheet-print { position: absolute; left: 13mm; top: 13mm; z-index: 3; pointer-events: none; }
+}

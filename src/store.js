@@ -497,3 +497,18 @@ export async function cloneNoteMedia(dstNoteId, content) {
   }
   return json;
 }
+
+/** 필기 묶음 통째로 복사 (필기 노트 복제: 용지 전체 필기 층) */
+export async function cloneChunks(oldDrawingId, newDrawingId, dstNoteId) {
+  try {
+    const snap = await getDocs(query(col('chunks'), where('drawingId', '==', oldDrawingId)));
+    for (let i = 0; i < snap.docs.length; i += 400) {
+      const b = writeBatch(fs);
+      snap.docs.slice(i, i + 400).forEach((d) => {
+        const cid = d.id.startsWith(oldDrawingId) ? newDrawingId + d.id.slice(oldDrawingId.length) : `${newDrawingId}_${d.id}`;
+        b.set(ref('chunks', cid), { ...d.data(), drawingId: newDrawingId, noteId: dstNoteId });
+      });
+      b.commit().catch(report('필기 복제'));
+    }
+  } catch (err) { report('필기 복제')(err); }
+}

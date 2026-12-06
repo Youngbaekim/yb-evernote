@@ -11,8 +11,9 @@ import { DEVICE_ID } from './device.js';
 import QRCode from 'qrcode';
 import { newShareId, isWebUrl, hostLabel, normCode, CODE_RE, sanitizeHtml, htmlText, htmlTitle, byteSize } from './share-utils.js';
 import { createHtmlView } from './htmlnote.js';
+import { createSheetInk, sheetDrawingId } from './sheetink.js';
 
-const VERSION = 'v1.0.1 · 빠른 시작';
+const VERSION = 'v1.1.0 · 필기 노트';
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
@@ -97,6 +98,15 @@ const editor = createEditor($('#editor'), {
 const isHtml = (n) => n?.type === 'html';
 const HTML_MAX = 900 * 1024; // Firestore 문서 한 건 1MiB 안에서 여유
 const htmlView = createHtmlView($('.editor-wrap'), { onChange: () => scheduleSave() });
+/* 필기 노트(FIX): A4 폭 고정 + 용지 전체 펜 필기 층 */
+const isInk = (n) => n?.type === 'ink';
+const sheet = createSheetInk({
+  editorEl: $('#editor'),
+  wrapEl: $('.editor-wrap'),
+  isEditable: () => { const n = current(); return !!n && !n.trashedAt && !(n.locked && !isUnlocked()); },
+  onInk: () => scheduleSave(true),
+  onMode: () => renderSheetBar(),
+});
 
 function setSaveState(text) {
   $('#save-state').textContent = text;
@@ -283,6 +293,7 @@ const noteUrl = (note) => { const u = new URL(location.href); u.search = ''; u.h
 async function openNote(id) {
   if (id && !state.ready) { pendingNoteId = id; setSaveState('불러오는 중…'); return; } // 저장된 목록만 보이는 동안에는 동기화 후 열기
   if (id && floating?.id === id) await closeFloating(); // 플로팅으로 떠 있던 노트는 메인 창으로 옮겨 옴
+  await sheet.flush();
   await flushAllDrawings();
   await flushSave();
   const switched = state.noteId !== id; // 다른 노트로 바꿀 때는 맨 위부터 보이도록
@@ -298,6 +309,7 @@ async function openNote(id) {
   htmlView.setEditing(false);
   renderHtmlBar();
   if (!note || !isHtml(note) || (note.locked && !isUnlocked())) htmlView.hide();
+  if (!isInk(note) || (note.locked && !isUnlocked())) sheet.open(null);
   if (!note) {
     $('#editor').hidden = true;
     $('#empty-state').hidden = false;
@@ -326,6 +338,8 @@ async function openNote(id) {
   const content = await hydrateJSON(note.content);
   editor.commands.setContent(content || '', { emitUpdate: false });
   editor.setEditable(!note.trashedAt, false); // false: 여는 것만으로는 '수정됨'으로 저장하지 않음
+  if (isInk(note)) { applyFit(); sheet.open(note.id); } else sheet.open(null);
+  renderSheetBar();
   toTop();
   requestAnimationFrame(toTop); // 그림·필기가 자리를 잡은 뒤 한 번 더
   setSearchTerm(editor, state.search.trim());
@@ -663,7 +677,7 @@ function renderList() {
           (n) => `
       <li>
         <button class="note-card ${state.noteId === n.id ? 'active' : ''}" data-note="${n.id}">
-          <span class="nc-title">${floating?.id === n.id ? '<span class="pin" title="플로팅 메모로 떠 있음">📌</span> ' : ''}${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '<span class="lock">🔒</span> ' : ''}${esc(titleOf(n))}${tagsOf(n.title).map((t) => `<span class="tag-chip" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}</span>
+          <span class="nc-title">${floating?.id === n.id ? '<span class="pin" title="플로팅 메모로 떠 있음">📌</span> ' : ''}${isInk(n) ? '<span class="ink-mark" title="필기 노트">✒</span> ' : ''}${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '<span class="lock">🔒</span> ' : ''}${esc(titleOf(n))}${tagsOf(n.title).map((t) => `<span class="tag-chip" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}</span>
           <span class="nc-preview">${previewOf(n)}</span>
           <span class="nc-meta">${n.trashedAt ? `<span class="trash-left">${daysLeft(n)}일 후 영구 삭제</span> · ` : ''}${state.settings.noteSort === 'created' ? `만든 ${fmtDate(n.createdAt || n.updatedAt)}` : fmtDate(n.updatedAt)}${n.folderId && state.filter === 'all' ? ' · ' + esc(folderPath(n.folderId).map((f) => f.name).join(' › ')) : ''}</span>
         </button>
@@ -765,8 +779,8 @@ function renderEditorHeader({ keepTitle = false } = {}) {
     folderTree().map(({ folder: f, depth }) => `<option value="${f.id}">${'\u3000'.repeat(depth)}${depth ? '└ ' : ''}${esc(f.name)}</option>`).join('');
   $('#sel-move').value = note?.folderId ?? '';
   $('#toolbar').classList.toggle('disabled', !has || trashed);
-  $('#toolbar').hidden = isHtml(note);
-  app.dataset.notetype = isHtml(note) ? 'html' : 'text'; // HTML 노트는 배경·배율 선택을 숨김
+  $('#toolbar').hidden = isHtml(note) || (isInk(note) && sheet.tool.mode === 'pen');
+  app.dataset.notetype = isHtml(note) ? 'html' : isInk(note) ? 'ink' : 'text'; // HTML 노트는 배경·배율 선택을 숨김
   renderHtmlBar();
   $('#trash-banner')?.remove();
   if (trashed) {
@@ -932,13 +946,13 @@ const syncHandlers = {
 window.addEventListener('online', () => syncHandlers.onStatus({ pending: true }));
 window.addEventListener('offline', () => syncHandlers.onStatus({ pending: true }));
 
-async function newNote() {
+async function newNote(type = 'text') {
   await flushSave();
   const folderId = SYS_FILTERS.includes(state.filter) ? null : state.filter;
   const now = Date.now();
   const note = {
     id: store.newId('note'),
-    type: 'text',
+    type: type === 'ink' ? 'ink' : 'text',
     title: '',
     folderId,
     fav: state.filter === 'fav',
@@ -1312,7 +1326,8 @@ $('#toolbar').addEventListener('mousedown', (e) => {
   if (e.target.closest('button')) e.preventDefault();
 });
 
-$('#btn-new').addEventListener('click', newNote);
+$('#btn-new').addEventListener('click', () => newNote());
+$('#btn-new-ink').addEventListener('click', async () => { await newNote('ink'); $('#note-title').value = ''; });
 $('#btn-empty-trash').addEventListener('click', emptyTrash);
 $('#btn-new-folder').addEventListener('click', () => addFolder(state.filter));
 $('#btn-fav').addEventListener('click', toggleFav);
@@ -1457,6 +1472,7 @@ async function cloneNote(src, { folderId = src.folderId ?? null, suffix = ' (사
   const now = Date.now();
   const id = store.newId('note');
   const content = await store.cloneNoteMedia(id, src.content);
+  if (isInk(src)) await store.cloneChunks(sheetDrawingId(src.id), sheetDrawingId(id), id); // 용지 전체 필기도 복사
   const { shareId, lastShareId, verAt, updatedBy, ...rest } = src;
   const note = {
     ...rest,
@@ -1544,7 +1560,7 @@ function noteCardMenu(id, x, y) {
   menu.innerHTML = `
     <button data-nc="rename">이름 변경</button>
     <button data-nc="copy">⧉ 노트 복제</button>
-    ${floatSupported() && !isHtml(n) ? `<button data-nc="float">📌 ${floating?.id === id ? '플로팅 메모 (열려 있음)' : '플로팅 메모'}</button>` : ''}
+ ${floatSupported() && !isHtml(n) && !isInk(n) ? `<button data-nc="float">📌 ${floating?.id === id ? '플로팅 메모 (열려 있음)' : '플로팅 메모'}</button>` : ''}
     <button data-nc="share" ${n.locked ? 'disabled title="잠긴 노트는 웹에 게시할 수 없습니다"' : ''}><span class="nc-globe${n.shareId ? ' on' : ''}">🌐</span> ${n.shareId ? '웹 게시 설정 (게시 중)' : '웹에 게시'}</button>
     <button data-nc="delete" class="danger">노트 삭제</button>`;
   menu.hidden = false;
@@ -1932,7 +1948,7 @@ async function dropHtmlOnNote(file) {
     if (!confirm(`HTML 노트에는 다른 문서를 덧붙일 수 없습니다.\n‘${file.name}’을(를) 새 노트로 열까요?\n\n[확인] 새 노트로 열기   [취소] 가져오지 않음`)) return;
     return importHtmlFile(file);
   }
-  if (!isEmptyNote(n)) return appendHtmlToNote(file); // 내용이 있으면 맨 아래에 HTML 문서 칸
+  if (isInk(n) || !isEmptyNote(n)) { await appendHtmlToNote(file); if (isInk(n)) sheet.setMode('pen'); return; } // 내용이 있거나 필기 노트면 맨 아래에 HTML 문서 칸
   const r = await readHtmlFile(file);
   if (!r) return;
   clearTimeout(saveTimer);
@@ -2097,6 +2113,7 @@ async function addPdf(file, target = 'auto') {
     });
     scheduleSave(true);
     setSaveState(done ? `PDF ${done}쪽 가져옴` : '가져오지 않음');
+    if (done && isInk(current())) sheet.setMode('pen'); // 필기 노트: 바로 펜으로 쓰기
   } catch (err) {
     console.error('[YB-EverNote] PDF 가져오기 실패', err);
     alert(/password/i.test(err?.name || err?.message || '') ? '암호가 걸린 PDF는 가져올 수 없습니다.' : 'PDF를 읽지 못했습니다. 파일이 손상되었거나 지원하지 않는 형식일 수 있습니다.');
@@ -2199,6 +2216,7 @@ async function openFloating(id) {
   if (!n || n.trashedAt) return;
   if (!floatSupported()) return alert('플로팅 메모는 PC의 크롬·엣지에서만 쓸 수 있습니다.');
   if (isHtml(n)) return alert('HTML 노트는 플로팅 메모로 띄울 수 없습니다.');
+  if (isInk(n)) return alert('필기 노트는 플로팅 메모로 띄울 수 없습니다.');
   if (n.locked && !isUnlocked()) return alert('잠긴 노트입니다. 잠금을 푼 뒤 다시 시도해 주세요.');
   if (floating?.id === id) { floating.win.focus(); return; }
   await closeFloating(); // 한 번에 하나만
@@ -2273,6 +2291,78 @@ async function refreshFloatingFromRemote(remoteIds) {
   floating.status('다른 기기에서 수정됨');
 }
 window.addEventListener('pagehide', () => { if (floating) saveFloating(); });
+
+
+/* ───────── 필기 노트(FIX) 화면 맞춤·도구 모음 (v1.1.0) ─────────
+   용지는 A4 폭(210mm)에 고정, 노트 영역이 좁으면 용지 전체를 비율대로 줄여 보여 줌 (글·필기 함께) */
+const A4W = 793.7;
+function applyFit() {
+  const ed = $('#editor');
+  const w = $('.editor-wrap').clientWidth;
+  const gap = w < 700 ? 20 : 48;
+  const fit = Math.min(1, Math.max(0.3, (w - gap) / A4W));
+  ed.style.setProperty('--fit', String(Math.round(fit * 1000) / 1000));
+  sheet.redraw();
+}
+new ResizeObserver(() => { if (isInk(current())) applyFit(); }).observe($('.editor-wrap'));
+
+function renderSheetBar() {
+  const n = current();
+  const bar = $('#sheet-bar');
+  const show = isInk(n) && !(n.locked && !isUnlocked());
+  bar.hidden = !show;
+  const pen = show && sheet.tool.mode === 'pen';
+  $('#toolbar').hidden = isHtml(n) || pen;
+  if (!show) return;
+  const t = sheet.tool;
+  bar.querySelectorAll('[data-sm]').forEach((b) => b.classList.toggle('on', b.dataset.sm === t.mode));
+  bar.querySelectorAll('[data-sk]').forEach((b) => b.classList.toggle('on', b.dataset.sk === t.kind));
+  const hl = t.kind === 'highlighter';
+  const colors = hl ? HL_SHEET : PEN_SHEET;
+  const curColor = hl ? t.hlColor : t.color;
+  bar.querySelector('.sb-colors').innerHTML = colors.map((c) => `<button class="sb-color ${c === curColor ? 'on' : ''}" data-sc="${c}" style="--c:${c}" title="색"></button>`).join('');
+  bar.querySelectorAll('[data-ss]').forEach((b) => b.classList.toggle('on', b.dataset.ss === t.size));
+  bar.querySelector('[data-sf]').classList.toggle('on', t.finger);
+  bar.classList.toggle('pen', pen);
+  bar.querySelector('.sb-pen').hidden = !pen;
+  bar.querySelector('.sb-colors').hidden = !pen || t.kind === 'eraser';
+  bar.querySelector('.sb-sizes').hidden = !pen || t.kind !== 'pen';
+}
+const PEN_SHEET = ['#16202B', '#1E4FD8', '#D32F2F', '#2E7D32', '#7B1FA2'];
+const HL_SHEET = ['#FFF176', '#C5E1A5', '#F8BBD0', '#B3E5FC'];
+$('#sheet-bar').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+$('#sheet-bar').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.sm) sheet.setMode(b.dataset.sm);
+  if (b.dataset.sk) { sheet.setKind(b.dataset.sk); if (sheet.tool.mode !== 'pen') sheet.setMode('pen'); }
+  if (b.dataset.sc) sheet.setColor(b.dataset.sc);
+  if (b.dataset.ss) sheet.setSize(b.dataset.ss);
+  if (b.dataset.sf) sheet.setFinger(!sheet.tool.finger);
+  if (b.dataset.sa === 'undo') sheet.undo();
+  if (b.dataset.sa === 'redo') sheet.redo();
+  if (b.dataset.sm === 'text') editor.commands.focus();
+  renderSheetBar();
+});
+// 펜 모드에서 Ctrl+Z / Ctrl+Y 는 필기 실행 취소
+document.addEventListener('keydown', (e) => {
+  if (!isInk(current()) || sheet.tool.mode !== 'pen' || !(e.ctrlKey || e.metaKey)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); sheet.undo(); }
+  if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); sheet.redo(); }
+});
+// 인쇄: 필기를 한 장의 그림으로 본문 위에 겹쳐 인쇄 (본문 왼쪽 위 기준)
+window.addEventListener('beforeprint', () => {
+  if (!isInk(current())) return;
+  const snap = sheet.snapshot();
+  if (!snap) return;
+  const img = document.createElement('img');
+  img.className = 'sheet-print';
+  img.src = snap.url;
+  img.style.width = `${snap.w}px`;
+  $('#editor').appendChild(img);
+});
+window.addEventListener('afterprint', () => document.querySelectorAll('.sheet-print').forEach((x) => x.remove()));
 
 /* ───────── 인쇄·PDF ───────── */
 async function printNote() {
@@ -2458,7 +2548,7 @@ function renderOverview() {
       </button>`).join('')}</div>` : ''}
     ${notes.length ? `<div class="ov-grid ov-notes">${notes.slice(0, MAX).map((n) => `
       <button class="ov-note" data-note="${n.id}">
-        <span class="ovn-title">${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '🔒 ' : ''}${esc(titleOf(n))}</span>
+        <span class="ovn-title">${isInk(n) ? '✒ ' : ''}${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '🔒 ' : ''}${esc(titleOf(n))}</span>
         <span class="ovn-prev">${previewOf(n)}</span>
         <span class="ovn-meta">${fmtDate(n.updatedAt)}${n.folderId && sys ? ' · ' + esc(folderPath(n.folderId).map((f) => f.name).join(' › ')) : ''}</span>
       </button>`).join('')}</div>${notes.length > MAX ? `<p class="hint">처음 ${MAX}개만 보입니다. 나머지는 왼쪽 목록에서 확인하세요.</p>` : ''}` : ''}`;

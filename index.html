@@ -39,6 +39,7 @@
         <button class="btn-ghost danger-ghost" id="btn-empty-trash" title="휴지통의 노트를 모두 영구 삭제" hidden>휴지통 비우기</button>
         <button class="icon-btn" id="btn-import-html" title="PDF·HTML 파일을 새 노트로 가져오기 (노트 목록이나 노트 화면에 끌어 놓아도 됨)">⇪</button>
         <input id="file-html" type="file" accept=".html,.htm,text/html,.pdf,application/pdf" multiple hidden />
+        <button class="icon-btn" id="btn-new-ink" title="새 필기 노트 (A4 폭 고정 · 글 위에 펜으로 겹쳐 쓰기)">✒</button>
         <button class="btn-primary" id="btn-new">＋ 새 노트</button>
       </header>
       <div class="search-box">
@@ -99,6 +100,25 @@
         <span class="sep"></span>
         <button class="tool" data-cmd="undo" title="실행 취소 (Ctrl+Z)">↶</button>
         <button class="tool" data-cmd="redo" title="다시 실행 (Ctrl+Y)">↷</button>
+      </div>
+      <div class="toolbar sheet-bar" id="sheet-bar" aria-label="필기 노트 도구" hidden>
+        <span class="hb-label">필기 노트</span>
+        <button class="tool sb-mode" data-sm="text" title="키보드로 글 쓰기">Aa 글자</button>
+        <button class="tool sb-mode" data-sm="pen" title="펜으로 쓰기 (펜·마우스 = 필기, 손가락 = 화면 이동)">✒ 펜</button>
+        <span class="sb-pen">
+          <span class="sep"></span>
+          <button class="tool" data-sk="pen" title="펜">✒</button>
+          <button class="tool" data-sk="highlighter" title="형광펜"><span class="hx-hl">형</span></button>
+          <button class="tool" data-sk="eraser" title="지우개 (닿은 획을 통째로 지움)">⌫</button>
+          <span class="sep"></span>
+          <span class="sb-colors"></span>
+          <span class="sb-sizes"><button class="tool" data-ss="thin" title="가늘게"><i class="sb-dot" style="--d:3px"></i></button><button class="tool" data-ss="normal" title="보통"><i class="sb-dot" style="--d:5px"></i></button><button class="tool" data-ss="thick" title="굵게"><i class="sb-dot" style="--d:8px"></i></button></span>
+          <span class="sep"></span>
+          <button class="tool" data-sa="undo" title="필기 실행 취소 (Ctrl+Z)">↶</button>
+          <button class="tool" data-sa="redo" title="필기 다시 실행 (Ctrl+Y)">↷</button>
+          <span class="sep"></span>
+        </span>
+        <button class="tool sb-finger" data-sf="1" title="손가락으로도 필기 (끄면 손가락은 화면 이동)">☝ 손가락 필기</button>
       </div>
       <div class="toolbar html-bar" id="html-bar" aria-label="HTML 노트 도구" hidden>
         <span class="hb-label">HTML 노트</span>
