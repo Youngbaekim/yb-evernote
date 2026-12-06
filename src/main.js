@@ -12,7 +12,7 @@ import QRCode from 'qrcode';
 import { newShareId, isWebUrl, hostLabel, normCode, CODE_RE, sanitizeHtml, htmlText, htmlTitle, byteSize } from './share-utils.js';
 import { createHtmlView } from './htmlnote.js';
 
-const VERSION = 'v1.0.0 · 플로팅 메모';
+const VERSION = 'v1.0.1 · 빠른 시작';
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
@@ -281,6 +281,7 @@ window.addEventListener('popstate', async () => {
 const noteUrl = (note) => { const u = new URL(location.href); u.search = ''; u.hash = ''; u.searchParams.set('note', note.id); return u.href; };
 
 async function openNote(id) {
+  if (id && !state.ready) { pendingNoteId = id; setSaveState('불러오는 중…'); return; } // 저장된 목록만 보이는 동안에는 동기화 후 열기
   if (id && floating?.id === id) await closeFloating(); // 플로팅으로 떠 있던 노트는 메인 창으로 옮겨 옴
   await flushAllDrawings();
   await flushSave();
@@ -300,6 +301,7 @@ async function openNote(id) {
   if (!note) {
     $('#editor').hidden = true;
     $('#empty-state').hidden = false;
+    renderOverview();
     return;
   }
   if (note.locked && !isUnlocked()) {
@@ -670,6 +672,7 @@ function renderList() {
         .join('')
     : subs.length ? '' : `<li class="empty">${empty}</li>`);
   renderFolders();
+  renderOverview();
 }
 
 /* ───────── 노트 만든 시간 (용지 오른쪽 위) ───────── */
@@ -867,6 +870,7 @@ async function reloadOpenNoteFromRemote() {
 const syncHandlers = {
   onFolders(list) {
     state.folders = list;
+    saveBootCache();
     if (!SYS_FILTERS.includes(state.filter) && !list.some((f) => f.id === state.filter)) state.filter = 'all';
     renderList();
     renderEditorHeader({ keepTitle: true });
@@ -878,6 +882,7 @@ const syncHandlers = {
     }
     state.notes = list;
     state.ready = true;
+    saveBootCache();
     setTimeout(purgeExpired, 5000); // 앱을 열 때 한 번: 보관 기간이 지난 휴지통 노트 정리
     if (pendingNoteId) {
       const id = pendingNoteId;
@@ -2398,9 +2403,11 @@ async function offerMigration() {
 }
 
 function onSignedIn(user) {
+  const cachedOther = state.user && state.user.uid !== user.uid;
+  if (cachedOther) { state.notes = []; state.folders = []; clearBootCache(); } // 다른 계정이면 저장된 목록은 버림
   state.user = user;
   $('#login-msg').textContent = '';
-  document.body.classList.remove('signed-out');
+  document.body.classList.remove('signed-out', 'booting');
   $('#account').textContent = user.email;
   store.startSync(user.uid, syncHandlers);
   renderList();
@@ -2411,6 +2418,8 @@ function onSignedIn(user) {
 }
 
 async function onSignedOut() {
+  clearBootCache();
+  document.body.classList.remove('booting');
   store.stopSync();
   state.user = null;
   state.notes = [];
@@ -2419,6 +2428,61 @@ async function onSignedOut() {
   await openNote(null);
   document.body.classList.add('signed-out');
 }
+
+
+/* ───────── 노트를 고르기 전 화면: 폴더 → 노트 한눈에 (v1.0.1) ─────────
+   지금 보고 있는 곳의 하위 폴더를 위에, 노트를 아래에 카드로 */
+function renderOverview() {
+  const box = $('#empty-state');
+  if (!box || state.noteId) return;
+  box.className = 'placeholder overview';
+  const q = state.search.trim();
+  const sys = SYS_FILTERS.includes(state.filter);
+  const folders = q ? [] : state.filter === 'all' ? childrenOf(null) : sys ? [] : childrenOf(state.filter);
+  const notes = visibleNotes();
+  const live = state.notes.filter((n) => !n.trashedAt);
+  const folderCount = (f) => live.filter((n) => n.folderId === f.id).length;
+  if (!state.user || (!folders.length && !notes.length)) {
+    box.innerHTML = state.filter === 'trash'
+      ? `<p class="ph-title">휴지통이 비어 있습니다</p>`
+      : `<p class="ph-title">노트를 선택하거나 새로 만드세요</p><p>왼쪽 목록에서 노트를 고르거나 <b>＋ 새 노트</b>를 누르세요.</p>`;
+    return;
+  }
+  const MAX = 200;
+  box.innerHTML = `
+    <div class="ov-head"><h2>${esc(filterName())}</h2><span>${folders.length ? `폴더 ${folders.length} · ` : ''}노트 ${notes.length}</span></div>
+    ${folders.length ? `<div class="ov-grid ov-folders">${folders.map((f) => `
+      <button class="ov-folder" data-folder="${f.id}" title="${esc(f.name)}">
+        <span class="ovf-icon">${FOLDER_SVG}</span><span class="ovf-name">${esc(f.name)}</span>
+        <span class="ovf-count">노트 ${folderCount(f)}${childrenOf(f.id).length ? ` · 폴더 ${childrenOf(f.id).length}` : ''}</span>
+      </button>`).join('')}</div>` : ''}
+    ${notes.length ? `<div class="ov-grid ov-notes">${notes.slice(0, MAX).map((n) => `
+      <button class="ov-note" data-note="${n.id}">
+        <span class="ovn-title">${n.fav ? '<span class="star">★</span> ' : ''}${n.locked ? '🔒 ' : ''}${esc(titleOf(n))}</span>
+        <span class="ovn-prev">${previewOf(n)}</span>
+        <span class="ovn-meta">${fmtDate(n.updatedAt)}${n.folderId && sys ? ' · ' + esc(folderPath(n.folderId).map((f) => f.name).join(' › ')) : ''}</span>
+      </button>`).join('')}</div>${notes.length > MAX ? `<p class="hint">처음 ${MAX}개만 보입니다. 나머지는 왼쪽 목록에서 확인하세요.</p>` : ''}` : ''}`;
+}
+
+/* ───────── 빠른 시작 (v1.0.1) ─────────
+   로그인 확인(0.5~2초)을 기다리는 동안 로그인 화면을 띄우지 않고,
+   이 기기에서 로그인한 적이 있으면 마지막 목록(제목·미리보기)을 바로 보여 줌 → 동기화가 끝나면 실제 자료로 교체 */
+const BOOT_KEY = 'yb-boot-cache';
+let bootTimer = 0;
+function saveBootCache() {
+  clearTimeout(bootTimer);
+  bootTimer = setTimeout(() => {
+    if (!state.user || !state.ready) return;
+    const keep = ['id', 'title', 'preview', 'folderId', 'fav', 'locked', 'trashedAt', 'order', 'createdAt', 'updatedAt', 'tags', 'type', 'shareId'];
+    const notes = state.notes.map((n) => Object.fromEntries(keep.filter((k) => n[k] !== undefined).map((k) => [k, n[k]])));
+    const folders = state.folders.map(({ id, name, parentId, order, createdAt }) => ({ id, name, parentId, order, createdAt }));
+    try { localStorage.setItem(BOOT_KEY, JSON.stringify({ uid: state.user.uid, email: state.user.email, folders, notes, at: Date.now() })); } catch { /* 공간 부족 등은 무시 */ }
+  }, 1500);
+}
+function loadBootCache() {
+  try { return JSON.parse(localStorage.getItem(BOOT_KEY) || 'null'); } catch { return null; }
+}
+function clearBootCache() { try { localStorage.removeItem(BOOT_KEY); } catch { /* 무시 */ } }
 
 /* ───────── 앱 설치·업데이트 (4단계) ───────── */
 let installEvent = null;
@@ -2485,6 +2549,18 @@ const isStandalone = window.matchMedia('(display-mode: standalone)').matches || 
   $('#ios-hint').hidden = !(isIOS && !isStandalone);
   document.body.classList.toggle('standalone', isStandalone);
   applyTopGap();
+  const boot = loadBootCache();
+  if (boot?.uid) { // 로그인한 적 있는 기기: 확인을 기다리지 않고 마지막 목록부터
+    state.user = { uid: boot.uid, email: boot.email };
+    state.folders = boot.folders || [];
+    state.notes = (boot.notes || []).map((n) => ({ ...n, content: null }));
+    document.body.classList.remove('booting');
+    $('#account').textContent = boot.email || '';
+    $('#sync').textContent = '● 불러오는 중…';
+    renderList();
+    renderEditorHeader();
+  }
+  setTimeout(() => { if (document.body.classList.contains('booting')) $('#boot')?.classList.add('slow'); }, 4000);
   watchAuth((user) => (user ? onSignedIn(user) : onSignedOut()));
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 })();

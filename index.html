@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Nanum+Gothic:wght@400;700&family=Nanum+Myeongjo:wght@400;700&family=Nanum+Pen+Script&family=Noto+Sans+KR:wght@400;700&family=Noto+Serif+KR:wght@400;700&display=swap" />
   <title>YB-EverNote</title>
 </head>
-<body class="signed-out">
+<body class="booting">
   <h1 id="print-title" class="print-only"></h1>
   <div id="app" class="app" data-view="list">
     <!-- 1열: 폴더 -->
@@ -136,6 +136,7 @@
       <p id="login-msg" class="login-msg"></p>
     </div>
   </div>
+  <div id="boot" class="boot" aria-live="polite"><img src="icons/brand.svg" alt="" width="64" height="64" /><p>불러오는 중…</p><small>인터넷이 느리면 시간이 조금 걸립니다</small></div>
   <div id="toast" class="toast" hidden></div>
   <div id="ctx-menu" class="ctx-menu" hidden></div>
   <dialog id="settings" class="settings">
