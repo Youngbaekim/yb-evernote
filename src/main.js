@@ -4,7 +4,7 @@ import { applyLayout, cycleLayout } from './layout.js';
 import { initNoteZoom, stepZoom, setZoom, getZoom } from './notezoom.js';
 import * as store from './store.js';
 import { signIn, signOutUser, watchAuth, finishRedirect } from './firebase.js';
-import { createEditor, toStorableJSON, hydrateJSON, setSearchTerm, FONTS, SIZES, HIGHLIGHTS, TEXT_COLORS } from './editor.js';
+import { createEditor, toStorableJSON, hydrateJSON, setSearchTerm, FONTS, SIZE_LIST, BASE_PT, HIGHLIGHTS, TEXT_COLORS } from './editor.js';
 import { newDrawingAttrs, flushAllDrawings, getDrawingView, resetZoom } from './drawing.js';
 import { makeSortable } from './sortable.js';
 import { DEVICE_ID } from './device.js';
@@ -13,7 +13,7 @@ import { newShareId, isWebUrl, hostLabel, normCode, CODE_RE, sanitizeHtml, htmlT
 import { createHtmlView } from './htmlnote.js';
 import { createSheetInk, sheetDrawingId } from './sheetink.js';
 
-const VERSION = 'v1.1.1 · 필기 노트';
+const VERSION = 'v1.1.2 · 글자 크기 pt';
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
@@ -338,6 +338,7 @@ async function openNote(id) {
   const content = await hydrateJSON(note.content);
   editor.commands.setContent(content || '', { emitUpdate: false });
   editor.setEditable(!note.trashedAt, false); // false: 여는 것만으로는 '수정됨'으로 저장하지 않음
+  $('#editor').style.setProperty('--base-pt', isInk(note) ? `${note.basePt ?? 12}pt` : ''); // 예전 필기 노트는 12pt(16px)
   if (isInk(note)) { applyFit(); sheet.open(note.id); } else sheet.open(null);
   renderSheetBar();
   toTop();
@@ -796,7 +797,6 @@ function renderEditorHeader({ keepTitle = false } = {}) {
 /* ───────── 도구 모음 ───────── */
 function buildToolbar() {
   $('#sel-font').innerHTML = FONTS.map((f) => `<option value='${f.value}'>${f.label}</option>`).join('');
-  $('#sel-size').innerHTML = `<option value="">크기</option>` + SIZES.map((s) => `<option value="${s}">${parseInt(s)}</option>`).join('');
   $('#tc-group').innerHTML =
     `<button class="tc tc-auto" data-tc="" title="기본 글자색 (밝은 화면: 검정 / 다크 모드: 흰색)">가</button>` +
     TEXT_COLORS.map((c) => `<button class="tc" data-tc="${c.color}" title="글자색 ${c.label}" style="--tc:${c.color}">가</button>`).join('');
@@ -819,7 +819,7 @@ function updateToolbar() {
   set('task', ed.isActive('taskList'));
   const ts = ed.getAttributes('textStyle');
   $('#sel-font').value = ts.fontFamily ?? '';
-  $('#sel-size').value = ts.fontSize ?? '';
+  if (document.activeElement !== $('#size-input')) $('#size-input').value = fmtPt(currentPt(ts.fontSize));
   const tc = ed.getAttributes('textStyle').color || '';
   document.querySelectorAll('[data-tc]').forEach((b) => b.classList.toggle('active', b.dataset.tc === tc));
   const hl = ed.getAttributes('highlight').color;
@@ -953,6 +953,7 @@ async function newNote(type = 'text') {
   const note = {
     id: store.newId('note'),
     type: type === 'ink' ? 'ink' : 'text',
+    ...(type === 'ink' ? { basePt: BASE_PT } : {}), // 필기 노트는 기본 크기를 노트에 기록 (나중에 기본값이 바뀌어도 글·필기 위치 유지)
     title: '',
     folderId,
     fav: state.filter === 'fav',
@@ -1266,7 +1267,7 @@ $('#settings').addEventListener('close', async () => {
 /* ───────── 이벤트 연결 ───────── */
 document.addEventListener('click', async (e) => {
   const t = e.target;
-  if (!t.closest('#ctx-menu') && !t.closest('[data-folder-menu]') && !t.closest('#btn-more') && !t.closest('#btn-export')) $('#ctx-menu').hidden = true;
+  if (!t.closest('#ctx-menu') && !t.closest('[data-folder-menu]') && !t.closest('#btn-more') && !t.closest('#btn-export') && !t.closest('#size-dd')) { $('#ctx-menu').hidden = true; $('#ctx-menu').classList.remove('size-menu'); }
   const caret = t.closest('[data-collapse]');
   if (caret) return toggleCollapse(caret.dataset.collapse);
   const folder = t.closest('[data-folder]');
@@ -1425,10 +1426,68 @@ $('#sel-font').addEventListener('change', (e) => {
   const c = editor.chain().focus();
   (v ? c.setFontFamily(v) : c.unsetFontFamily()).run();
 });
-$('#sel-size').addEventListener('change', (e) => {
-  const v = e.target.value;
+/* ───────── 글자 크기 (pt, v1.1.2) ─────────
+   목록에서 고르거나(8~36pt 1단위 + 큰 크기) 숫자를 직접 입력(0.5 단위). 기본 크기와 같으면 크기 지정을 지움 */
+const SIZE_MIN = 6;
+const SIZE_MAX = 200;
+const notePt = () => (isInk(current()) ? current().basePt ?? 12 : BASE_PT); // 노트의 기본 크기
+const fmtPt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+const roundHalf = (v) => Math.round(v * 2) / 2;
+/** 저장된 크기 값(예: '11pt', 예전 노트의 '16px')을 pt로 */
+function currentPt(fs) {
+  if (!fs) return notePt();
+  const n = parseFloat(fs);
+  if (!Number.isFinite(n)) return notePt();
+  return /px$/i.test(fs) ? roundHalf(n * 0.75) : roundHalf(n);
+}
+function applySize(v) {
   const c = editor.chain().focus();
-  (v ? c.setFontSize(v) : c.unsetFontSize()).run();
+  (v === notePt() ? c.unsetFontSize() : c.setFontSize(`${fmtPt(v)}pt`)).run();
+  $('#size-input').value = fmtPt(v);
+  editor.view.focus(); // 바로 이어 치는 글자가 입력칸이 아닌 본문으로 가도록 즉시 초점 이동
+}
+function commitSizeInput() {
+  const inp = $('#size-input');
+  const n = parseFloat(String(inp.value).replace(',', '.'));
+  if (!Number.isFinite(n)) { inp.value = fmtPt(currentPt(editor.getAttributes('textStyle').fontSize)); return; }
+  applySize(Math.min(SIZE_MAX, Math.max(SIZE_MIN, roundHalf(n))));
+}
+$('#size-input').addEventListener('focus', (e) => e.target.select());
+$('#size-input').addEventListener('keydown', (e) => {
+  const inp = e.target;
+  if (e.key === 'Enter') { e.preventDefault(); commitSizeInput(); }
+  else if (e.key === 'Escape') { e.preventDefault(); inp.value = fmtPt(currentPt(editor.getAttributes('textStyle').fontSize)); editor.commands.focus(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    const cur = parseFloat(inp.value) || notePt();
+    const step = e.shiftKey ? 0.5 : 1;
+    applySize(Math.min(SIZE_MAX, Math.max(SIZE_MIN, roundHalf(cur + (e.key === 'ArrowUp' ? step : -step)))));
+    inp.focus();
+  }
+});
+$('#size-input').addEventListener('change', commitSizeInput);
+// 메뉴·▾ 단추를 눌러도 편집기의 커서(선택 영역)가 그대로 남도록
+$('#size-dd').addEventListener('mousedown', (e) => e.preventDefault());
+$('#ctx-menu').addEventListener('mousedown', (e) => { if (e.currentTarget.classList.contains('size-menu')) e.preventDefault(); });
+$('#size-dd').addEventListener('click', (e) => {
+  const menu = $('#ctx-menu');
+  if (!menu.hidden && menu.classList.contains('size-menu')) { menu.hidden = true; return; }
+  const cur = currentPt(editor.getAttributes('textStyle').fontSize);
+  const base = notePt();
+  menu.className = 'ctx-menu size-menu';
+  menu.innerHTML = SIZE_LIST.map((v) => `<button data-pt="${v}" class="${v === cur ? 'on' : ''}">${v}${v === base ? ' <small>기본</small>' : ''}</button>`).join('');
+  const r = e.currentTarget.closest('.size-box').getBoundingClientRect();
+  menu.hidden = false;
+  menu.style.left = `${r.left}px`;
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.querySelector('.on')?.scrollIntoView({ block: 'center' });
+  menu.onclick = (ev) => {
+    const b = ev.target.closest('[data-pt]');
+    if (!b) return;
+    menu.hidden = true;
+    menu.className = 'ctx-menu';
+    applySize(Number(b.dataset.pt));
+  };
 });
 $('#file-image').addEventListener('change', async (e) => {
   const all = [...e.target.files];

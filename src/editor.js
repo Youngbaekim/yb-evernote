@@ -24,7 +24,9 @@ export const FONTS = [
   { label: '나눔손글씨 펜', value: '"Nanum Pen Script"' },
   { label: '고운돋움', value: '"Gowun Dodum"' },
 ];
-export const SIZES = ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px'];
+// 글자 크기: pt 기준 (인쇄 크기와 같음, 1pt = 1/72인치) — 목록은 8~36pt 1단위 + 큰 크기, 직접 입력은 0.5 단위
+export const SIZE_LIST = [...Array.from({ length: 29 }, (_, i) => i + 8), 40, 44, 48, 54, 60, 72];
+export const BASE_PT = 11; // 일반 노트 기본 글자 크기
 /* 글자색: 다크 모드에서는 읽기 쉽도록 밝은 톤으로 바꿔 보여 줌(저장값은 그대로) */
 export const TEXT_COLORS = [
   { label: '검정', color: '#111111' },
