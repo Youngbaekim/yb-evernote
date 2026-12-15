@@ -52,11 +52,22 @@ export function initNoteZoom() {
   const w = wrap();
   if (!w) return;
 
-  // PC: 노트 위에서 Ctrl+휠 (노트북 터치패드 두 손가락 벌리기 포함). 쓰는 중인 필기 블록 위는 필기 확대에 양보
+  // PC: Ctrl+휠 (노트북 터치패드 두 손가락 벌리기 포함) — 위치에 따라 다르게 (v1.1.1)
+  //  · 노트(용지) 위: 노트 배율(글자·그림 확대)   · 노트 바깥 빈 곳: 용지 크기(비율 유지, 용지 손잡이와 같음)
+  //  · 필기 노트는 용지 전체가 한 비율로 움직이므로 어디서든 배율 · 노트 영역 밖(폴더·목록)은 브라우저 기본 동작
+  //  · 쓰는 중인 필기 블록 위는 필기 확대에 양보
+  let acc = 0;
   w.addEventListener('wheel', (e) => {
     if (!e.ctrlKey || e.defaultPrevented || e.target.closest?.('.drawing-block.active')) return;
+    const ed = sheet();
+    if (!ed || ed.hidden) return; // 노트를 열지 않은 화면·HTML 노트: 브라우저 기본 동작
     e.preventDefault();
-    stepZoom(e.deltaY < 0 ? 1 : -1);
+    acc += e.deltaY;
+    if (Math.abs(acc) < 40) return; // 터치패드의 잘게 나뉜 움직임은 모아서 한 단계
+    const dir = acc < 0 ? 1 : -1;
+    acc = 0;
+    if (ed.contains(e.target) || ed.classList.contains('fix')) stepZoom(dir);
+    else stepSheet(dir);
   }, { passive: false });
 
   // 태블릿·휴대폰: 두 손가락 벌리기·오므리기 (손가락을 뗄 때 배율 적용, 그 전에는 화면만 늘려 미리보기)
@@ -186,3 +197,29 @@ function initSheetGrips() {
   new ResizeObserver(placeGrips).observe(ed); // 글이 길어지거나 노트를 바꿀 때
 }
 function saveSheet() { try { localStorage.setItem(SKEY, String(sheetScale)); } catch { /* 무시 */ } }
+
+/** 노트 바깥 빈 곳에서 Ctrl+휠: 용지 크기를 5%씩 (비율 유지, 100%~노트 영역 폭까지) */
+let tipTimer = 0;
+function stepSheet(dir) {
+  const ed = sheet();
+  const tip = ed?.querySelector('.sheet-tip');
+  const mx = Math.min(S_MAX, maxScale());
+  let msg;
+  if (mx <= 1.001) {
+    msg = '창이 좁아 용지를 더 키울 수 없습니다';
+  } else {
+    const next = Math.min(Math.max(1, Math.round((shownScale + dir * 0.05) * 100) / 100), mx);
+    sheetScale = next;
+    saveSheet();
+    applySheet();
+    msg = `용지 ${Math.round(shownScale * 100)}%`;
+  }
+  if (!tip) return;
+  const er = ed.getBoundingClientRect();
+  const wr = wrap().getBoundingClientRect();
+  tip.style.top = `${Math.round(Math.max(0, wr.top - er.top) / (shownScale || 1)) + 8}px`; // 지금 보이는 부분 위쪽에
+  tip.textContent = msg;
+  tip.hidden = false;
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => { tip.hidden = true; }, 900);
+}

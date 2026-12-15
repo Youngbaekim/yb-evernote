@@ -13,7 +13,7 @@ import { newShareId, isWebUrl, hostLabel, normCode, CODE_RE, sanitizeHtml, htmlT
 import { createHtmlView } from './htmlnote.js';
 import { createSheetInk, sheetDrawingId } from './sheetink.js';
 
-const VERSION = 'v1.1.0 · 필기 노트';
+const VERSION = 'v1.1.1 · 필기 노트';
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
